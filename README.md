@@ -1,0 +1,83 @@
+# Orrery Puzzle Controller
+
+Escape room puzzle controller for a mechanical orrery puzzle box. Built on Adafruit KB2040 (RP2040).
+
+## Hardware
+
+| Pin | Function |
+|-----|----------|
+| GPIO0/1 | I2C1 → Day Dial encoder (AS5600) |
+| GPIO12/13 | I2C0 → Crank encoder (AS5600) + FRAM |
+| GPIO2 | Button (pull-up, active low) |
+| GPIO3-9 | Solenoids 1-7 (via 2N2222) |
+| GPIO10 | Laser (via 2N2222) |
+| GPIO18 | Motor AIN1 (TB6612FNG) |
+| GPIO19 | Motor AIN2 (TB6612FNG) |
+| GPIO20 | Motor encoder A (GA12-N20) |
+| GPIO26 | Smoke machine (via 2N2222) |
+| GPIO27 | Motor PWM (TB6612FNG) |
+| GPIO28/29 | Bluetooth HC-08 (Serial1 @ 9600) |
+
+## Puzzle Flow
+
+```
+SEARCHING → DRAWERS_OPEN → PIN_INSERTED → FINALE_ACTIVE → COMPLETE
+```
+
+**Date Triggers** (non-sequential - any valid date works):
+- 06/22/2005 → Solenoid 1 (Art Nouveau Drawer)
+- 04/27/2024 → Solenoid 2 (Berkeley Drawer)
+- 06/11/2007 → Solenoid 3 (Pendant Drawer)
+- 12/25/2008 → Solenoid 4 (Gondor Drawer)
+
+**Button Trigger** (after all drawers open):
+- Activates smoke + laser + motor
+- Triggers music box solenoids (5+6) at 3s
+- Triggers sun gear solenoid (7) at 5s
+- Ends at 8s
+
+## Bluetooth Commands
+
+Connect via HC-08 at 9600 baud or USB Serial at 115200.
+
+| Command | Action |
+|---------|--------|
+| `help` | Show all commands |
+| `status` or `s` | Print dial/crank angles and puzzle phase |
+| `reset` | Reset puzzle to initial state |
+| `drawer 1-4` | Force trigger a drawer solenoid |
+| `smoke` | 3-second smoke + laser test |
+| `finale` | Start full finale sequence |
+| `on <name>` | Turn output on |
+| `off <name>` | Turn output off |
+| `pulse <name>` | 200ms pulse |
+| `pwm <name> <0-255>` | Set PWM duty cycle |
+
+**Output names:** `sol1` `sol2` `sol3` `sol4` `sol5` `sol6` `sol7` `laser` `smoke` `motor`
+
+## Libraries
+
+| Library | Purpose |
+|---------|---------|
+| `AS5600` | Magnetic rotary encoder (12-bit) |
+| `FRAM` | Persistent storage for rotation counts |
+| `RotationTracker` | Multi-turn angle tracking with FRAM persistence |
+| `HighPowerDriver` | GPIO output control via 2N2222 transistors |
+| `TB6612Motor` | TB6612FNG H-bridge driver with encoder feedback |
+| `DateEncoder` | Dial/crank angles → date conversion (placeholder) |
+| `PuzzleState` | Puzzle state machine |
+| `CommandParser` | Bluetooth/Serial command interface |
+
+## Building
+
+```bash
+pio run          # Build
+pio run -t upload   # Upload to KB2040
+pio device monitor  # Serial monitor
+```
+
+## TODO
+
+- [ ] Calibrate `DateEncoder` to physical orrery mechanics
+- [ ] Tune finale sequence timing
+- [ ] Add FRAM persistence for puzzle state (survives power loss)

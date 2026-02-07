@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "author": "Orrery Project",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-pi-pico",
+      "id": "pico",
+      "top": 0,
+      "left": 0,
+      "attrs": { "env": "rp2040" }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn1",
+      "top": 50,
+      "left": 250,
+      "attrs": { "color": "green", "label": "Button" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol1",
+      "top": -50,
+      "left": 250,
+      "attrs": { "color": "red", "label": "Sol1" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol2",
+      "top": -50,
+      "left": 290,
+      "attrs": { "color": "red", "label": "Sol2" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol3",
+      "top": -50,
+      "left": 330,
+      "attrs": { "color": "red", "label": "Sol3" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol4",
+      "top": -50,
+      "left": 370,
+      "attrs": { "color": "red", "label": "Sol4" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol5",
+      "top": -90,
+      "left": 250,
+      "attrs": { "color": "orange", "label": "Sol5" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol6",
+      "top": -90,
+      "left": 290,
+      "attrs": { "color": "orange", "label": "Sol6" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sol7",
+      "top": -90,
+      "left": 330,
+      "attrs": { "color": "orange", "label": "Sol7" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "laser",
+      "top": -90,
+      "left": 370,
+      "attrs": { "color": "purple", "label": "Laser" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "smoke",
+      "top": -130,
+      "left": 250,
+      "attrs": { "color": "white", "label": "Smoke" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 0,
+      "left": 200,
+      "attrs": { "value": "220" }
+    }
+  ],
+  "connections": [
+    ["pico:GP2", "btn1:1.l", "green", ["h20"]],
+    ["btn1:2.l", "pico:GND.1", "black", ["h10", "v50"]],
+
+    ["pico:GP3", "sol1:A", "red", ["v-20"]],
+    ["sol1:C", "pico:GND.1", "black", []],
+
+    ["pico:GP4", "sol2:A", "red", []],
+    ["sol2:C", "pico:GND.1", "black", []],
+
+    ["pico:GP5", "sol3:A", "red", []],
+    ["sol3:C", "pico:GND.1", "black", []],
+
+    ["pico:GP6", "sol4:A", "red", []],
+    ["sol4:C", "pico:GND.1", "black", []],
+
+    ["pico:GP7", "sol5:A", "orange", []],
+    ["sol5:C", "pico:GND.1", "black", []],
+
+    ["pico:GP8", "sol6:A", "orange", []],
+    ["sol6:C", "pico:GND.1", "black", []],
+
+    ["pico:GP9", "sol7:A", "orange", []],
+    ["sol7:C", "pico:GND.1", "black", []],
+
+    ["pico:GP10", "laser:A", "purple", []],
+    ["laser:C", "pico:GND.1", "black", []],
+
+    ["pico:GP26", "smoke:A", "gray", []],
+    ["smoke:C", "pico:GND.1", "black", []]
+  ]
+}
