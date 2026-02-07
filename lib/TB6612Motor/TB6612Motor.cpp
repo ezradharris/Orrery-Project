@@ -137,6 +137,10 @@ int16_t TB6612Motor::getCurrentSpeed() {
 // Static ISR
 void TB6612Motor::encoderISR() {
     if (_instance) {
-        _instance->_encoderCount++;
+        if (_instance->_currentSpeed >= 0) {
+            _instance->_encoderCount++;
+        } else {
+            _instance->_encoderCount--;
+        }
     }
 }
