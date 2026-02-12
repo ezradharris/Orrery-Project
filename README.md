@@ -6,17 +6,26 @@ Escape room puzzle controller for a mechanical orrery puzzle box. Built on Adafr
 
 | Pin | Function |
 |-----|----------|
-| GPIO0/1 | I2C1 → Day Dial encoder (AS5600) |
-| GPIO12/13 | I2C0 → Crank encoder (AS5600) + FRAM |
-| GPIO2 | Button (pull-up, active low) |
+| GPIO0/1 | I2C0 (Wire) → Day Dial encoder (AS5600) + FRAM (0x50) |
+| GPIO2 | Software I2C SDA → Crank encoder (AS5600) |
 | GPIO3-9 | Solenoids 1-7 (via 2N2222) |
 | GPIO10 | Laser (via 2N2222) |
+| GPIO11 | Button (pull-up, active low) |
+| GPIO12 | Software I2C SCL → Crank encoder (AS5600) |
 | GPIO18 | Motor AIN1 (TB6612FNG) |
 | GPIO19 | Motor AIN2 (TB6612FNG) |
 | GPIO20 | Motor encoder A (GA12-N20) |
 | GPIO26 | Smoke machine (via 2N2222) |
 | GPIO27 | Motor PWM (TB6612FNG) |
 | GPIO28/29 | Bluetooth HC-08 (Serial1 @ 9600) |
+
+### I2C Architecture
+
+The two AS5600 encoders share address 0x36, so they need separate buses:
+- **Dial encoder**: Hardware I2C0 (Wire) on GPIO 0/1, shared with FRAM
+- **Crank encoder**: Software bit-bang I2C (SoftAS5600) on GPIO 2/12
+
+Note: GPIO 0/1 are I2C0-only pins on the RP2040. Using Wire1 (I2C1) on these pins will hang.
 
 ## Puzzle Flow
 
@@ -59,7 +68,8 @@ Connect via HC-08 at 9600 baud or USB Serial at 115200.
 
 | Library | Purpose |
 |---------|---------|
-| `AS5600` | Magnetic rotary encoder (12-bit) |
+| `AS5600` | Magnetic rotary encoder (12-bit, hardware I2C) |
+| `SoftAS5600` | AS5600 via bit-bang software I2C (any GPIO pins) |
 | `FRAM` | Persistent storage for rotation counts |
 | `RotationTracker` | Multi-turn angle tracking with FRAM persistence |
 | `HighPowerDriver` | GPIO output control via 2N2222 transistors |
@@ -75,6 +85,13 @@ pio run          # Build
 pio run -t upload   # Upload to KB2040
 pio device monitor  # Serial monitor
 ```
+
+## Changelog
+
+- **I2C fix**: GPIO 0/1 must use Wire (I2C0), not Wire1 (I2C1) - wrong bus causes hang
+- **Button moved**: GPIO 2 → GPIO 11 (built-in button, to be desoldered for external use)
+- **Software I2C**: Added SoftAS5600 for crank encoder on GPIO 2/12, freeing all hardware I2C for dial + FRAM
+- **Encoder direction fix**: TB6612Motor ISR now counts down when reversing (was only counting up)
 
 ## TODO
 

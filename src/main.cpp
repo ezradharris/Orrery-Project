@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include "AS5600.h"
+#include "SoftAS5600.h"
 #include "FRAM.h"
 #include "RotationTracker.h"
 #include "HighPowerDriver.h"
@@ -9,9 +10,13 @@
 #include "PuzzleState.h"
 #include "CommandParser.h"
 
-// I2C pins
+// I2C pins - Dial encoder (hardware I2C0)
 #define DIAL_SDA_PIN    0
 #define DIAL_SCL_PIN    1
+
+// Crank encoder (software I2C on free pins)
+#define CRANK_SDA_PIN   2
+#define CRANK_SCL_PIN   12
 
 // Solenoids (via 2N2222)
 #define SOL_ART_NOUVEAU 3
@@ -51,13 +56,16 @@ HighPowerDriver laser(LASER_PIN);
 HighPowerDriver smoke(SMOKE_PIN);
 TB6612Motor mayanMotor(MOTOR_PWM_PIN, MOTOR_IN1_PIN, MOTOR_IN2_PIN, MOTOR_ENC_PIN);
 
-// AS5600 encoder on I2C0 (GPIO 0/1)
-AS5600 dialEncoder(&Wire, 0x36);
+// AS5600 encoders
+AS5600 dialEncoder(&Wire, 0x36);            // Dial on hardware I2C0 (GPIO 0/1)
+SoftAS5600 crankEncoder(CRANK_SDA_PIN, CRANK_SCL_PIN);  // Crank on software I2C (GPIO 2/12)
 
-// FRAM + RotationTracker on same I2C0 bus
+// FRAM + RotationTrackers on I2C0 bus
 #define FRAM_DIAL_ADDR   0x0000
+#define FRAM_CRANK_ADDR  0x0010
 FRAM memory(&Wire, 0x50);
 RotationTracker dialTracker(&dialEncoder, &memory, FRAM_DIAL_ADDR);
+RotationTracker crankTracker(&crankEncoder, &memory, FRAM_CRANK_ADDR);
 
 // Puzzle logic
 DateEncoder dateEncoder;
@@ -115,17 +123,18 @@ void setup() {
     Serial1.begin(9600);
     Serial.println("  BT OK");
 
-    Serial.println("Step 6: AS5600 encoder");
+    Serial.println("Step 6: AS5600 encoders");
     dialEncoder.begin();
-    Serial.println("  AS5600 OK");
+    crankEncoder.begin();
+    Serial.println("  AS5600 x2 OK");
 
-    Serial.println("Step 7: FRAM + RotationTracker");
+    Serial.println("Step 7: FRAM + RotationTrackers");
     dialTracker.begin();
-    dialTracker.setRotations(0);  // Zero out until FRAM is wired
-    Serial.println("  Tracker OK");
+    crankTracker.begin();
+    Serial.println("  Trackers OK");
 
     Serial.println("Step 8: CommandParser");
-    cmdParser.setTrackers(&dialTracker, nullptr);
+    cmdParser.setTrackers(&dialTracker, &crankTracker);
     cmdParser.setOutputs(allOutputs, outputNames, 9);
     cmdParser.setMotor(&mayanMotor);
     Serial.println("  CommandParser OK");
@@ -139,6 +148,7 @@ void setup() {
     puzzle.begin();
     cmdParser.setPuzzle(&puzzle);
     Serial.println("  Puzzle OK");
+
     Serial.println("Type 'help' for commands");
 }
 
@@ -158,6 +168,7 @@ const unsigned long debugInterval = 1000;
 
 void loop() {
     dialTracker.update();
+    crankTracker.update();
     mayanMotor.update();
 
     // Button debounce
@@ -172,11 +183,12 @@ void loop() {
 
     // Pass button press to puzzle, then clear
     long dialAngle = dialTracker.getTotalAngle();
-    puzzle.update(dialAngle, 0, buttonPressed);
+    long crankAngle = crankTracker.getTotalAngle();
+    puzzle.update(dialAngle, crankAngle, buttonPressed);
     if (buttonPressed) buttonPressed = false;
 
-    // Motor-crank sync (using dial as proxy until crank encoder wired)
-    float crankRotations = (float)dialAngle / 360.0;
+    // Motor-crank sync
+    float crankRotations = (float)crankAngle / 360.0;
     float targetMotorRotations = crankRotations * CRANK_TO_MOTOR_RATIO;
     long targetEncoderCount = (long)(targetMotorRotations * MOTOR_PPR);
     long currentEncoderCount = mayanMotor.getEncoderCount();
@@ -199,6 +211,8 @@ void loop() {
     if (millis() - lastDebugPrint > debugInterval) {
         Serial.print(F("D:"));
         Serial.print(dialAngle);
+        Serial.print(F(" C:"));
+        Serial.print(crankAngle);
         Serial.print(F(" M:"));
         Serial.print(currentEncoderCount);
         Serial.print(F("/"));
