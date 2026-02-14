@@ -7,6 +7,12 @@ PuzzleState::PuzzleState(DateEncoder* encoder) {
     for (int i = 0; i < 4; i++) {
         _drawerStates[i] = DrawerState::LOCKED;
     }
+
+    // Pre-compute target days from Gregorian dates
+    _targetDays[0] = DateEncoder::gregorianToDays(6, 22, 2005);   // Art Nouveau
+    _targetDays[1] = DateEncoder::gregorianToDays(4, 27, 2024);   // Berkeley
+    _targetDays[2] = DateEncoder::gregorianToDays(6, 11, 2007);   // Pendant
+    _targetDays[3] = DateEncoder::gregorianToDays(12, 25, 2008);  // Gondor
 }
 
 void PuzzleState::setOutputs(
@@ -37,13 +43,12 @@ void PuzzleState::begin() {
     // All outputs initialized by their own begin() in main
 }
 
-void PuzzleState::update(long dialAngle, long crankAngle, bool buttonPressed) {
+void PuzzleState::update(long crankAngle, bool buttonPressed) {
     switch (_phase) {
         case PuzzlePhase::SEARCHING:
         case PuzzlePhase::DRAWERS_OPEN:
-            checkDateTriggers(dialAngle, crankAngle);
+            checkDateTriggers(crankAngle);
 
-            // Check if button pressed (pin inserted)
             if (buttonPressed && _phase == PuzzlePhase::DRAWERS_OPEN) {
                 _phase = PuzzlePhase::PIN_INSERTED;
                 startFinale();
@@ -56,33 +61,17 @@ void PuzzleState::update(long dialAngle, long crankAngle, bool buttonPressed) {
             break;
 
         case PuzzlePhase::COMPLETE:
-            // Puzzle finished
             break;
     }
 }
 
-void PuzzleState::checkDateTriggers(long dialAngle, long crankAngle) {
-    // Non-sequential: any valid date triggers its drawer
-    // Drawers stay open once triggered
-
-    if (_drawerStates[0] == DrawerState::LOCKED &&
-        _dateEncoder->matchesDate(dialAngle, crankAngle, DATE_ART_NOUVEAU)) {
-        triggerDrawer(0);
-    }
-
-    if (_drawerStates[1] == DrawerState::LOCKED &&
-        _dateEncoder->matchesDate(dialAngle, crankAngle, DATE_BERKELEY)) {
-        triggerDrawer(1);
-    }
-
-    if (_drawerStates[2] == DrawerState::LOCKED &&
-        _dateEncoder->matchesDate(dialAngle, crankAngle, DATE_PENDANT)) {
-        triggerDrawer(2);
-    }
-
-    if (_drawerStates[3] == DrawerState::LOCKED &&
-        _dateEncoder->matchesDate(dialAngle, crankAngle, DATE_GONDOR)) {
-        triggerDrawer(3);
+void PuzzleState::checkDateTriggers(long crankAngle) {
+    // Check each drawer's target date against current crank position
+    for (int i = 0; i < 4; i++) {
+        if (_drawerStates[i] == DrawerState::LOCKED &&
+            _dateEncoder->matchesDays(crankAngle, _targetDays[i])) {
+            triggerDrawer(i);
+        }
     }
 
     // Check if all drawers open
@@ -113,29 +102,24 @@ void PuzzleState::startFinale() {
     _phase = PuzzlePhase::FINALE_ACTIVE;
     _finaleStartTime = millis();
 
-    // Start smoke and laser
     _smoke->on();
     _laser->on();
-    _mayanMotor->pwm(128);  // 50% speed
+    _mayanMotor->pwm(128);
 }
 
 void PuzzleState::updateFinale() {
     unsigned long elapsed = millis() - _finaleStartTime;
 
-    // Finale sequence timing (adjust as needed)
     if (elapsed > 3000 && elapsed < 3100) {
-        // At 3 seconds: trigger music box
         _solMusicBoxA->pulse(200);
         _solMusicBoxB->pulse(200);
     }
 
     if (elapsed > 5000 && elapsed < 5100) {
-        // At 5 seconds: trigger sun gear
         _solSunGear->pulse(200);
     }
 
     if (elapsed > 8000) {
-        // At 8 seconds: end finale
         _smoke->off();
         _laser->off();
         _mayanMotor->off();
@@ -190,6 +174,10 @@ String PuzzleState::getStatusString() const {
     status += "\nDrawers: ";
     for (int i = 0; i < 4; i++) {
         status += (_drawerStates[i] == DrawerState::UNLOCKED) ? "O" : "X";
+    }
+    status += "\nTargets: ";
+    for (int i = 0; i < 4; i++) {
+        status += String(_targetDays[i]) + " ";
     }
     return status;
 }

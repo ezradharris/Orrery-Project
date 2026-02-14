@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include "AS5600.h"
-#include "SoftAS5600.h"
 #include "FRAM.h"
 #include "RotationTracker.h"
 #include "HighPowerDriver.h"
@@ -10,15 +9,15 @@
 #include "PuzzleState.h"
 #include "CommandParser.h"
 
-// I2C pins - Dial encoder (hardware I2C0)
-#define DIAL_SDA_PIN    0
-#define DIAL_SCL_PIN    1
+// I2C pins - Crank encoder (hardware I2C0) - primary input
+#define CRANK_SDA_PIN   0
+#define CRANK_SCL_PIN   1
 
-// Crank encoder (software I2C on free pins)
-#define CRANK_SDA_PIN   2
-#define CRANK_SCL_PIN   12
+// Potentiometers (ADC inputs)
+#define POT_DIAL_PIN    26  // Dial pot (was smoke, moved to GPIO 2)
+#define POT_AUX_PIN     27  // Second pot (was motor PWM, moved to GPIO 12)
 
-// Solenoids (via 2N2222)
+// Solenoids (via ULN2803)
 #define SOL_ART_NOUVEAU 3
 #define SOL_BERKELEY    4
 #define SOL_PENDANT     5
@@ -27,22 +26,39 @@
 #define SOL_MUSIC_BOX_B 8
 #define SOL_SUN_GEAR    9
 
-// Effects (via 2N2222)
+// Effects (via ULN2803)
 #define LASER_PIN       10
-#define SMOKE_PIN       26
+#define SMOKE_PIN       2   // Moved from 26 to free ADC0 for pot
 
 // Button input
-#define BUTTON_PIN      11  // KB2040 built-in button
+#define BUTTON_PIN      11
 
 // Bluetooth Serial1
-#define BT_TX_PIN       28
-#define BT_RX_PIN       29
+//#define BT_TX_PIN       28
+//#define BT_RX_PIN       29
+
+// Rotary Encoders
+#define ROT_01 28
+#define ROT_02 29
 
 // Mayan Motor (TB6612FNG + GA12-N20 with encoder)
-#define MOTOR_PWM_PIN   27
+#define MOTOR_PWM_PIN   13  // STEMMA QT SDA pad (free since Wire uses 0/1)
 #define MOTOR_IN1_PIN   18
 #define MOTOR_IN2_PIN   19
 #define MOTOR_ENC_PIN   20
+
+// Motor-crank sync tuning
+#define CRANK_MOTOR_RATIO  2.28125f
+#define MOTOR_PPR          210
+#define SYNC_DEADBAND      10
+#define SYNC_SPEED_FAST    200
+#define SYNC_SPEED_SLOW    80
+#define SYNC_SLOW_THRESHOLD 50
+
+// RP2040 ADC is 12-bit (0-4095)
+#define ADC_MAX         4095
+#define INNER_STEPS     18    // Inner ring: 18 positions (months)
+#define OUTER_STEPS     20    // Outer ring: 20 positions (days)
 
 // Output drivers
 HighPowerDriver solArtNouveau(SOL_ART_NOUVEAU);
@@ -56,15 +72,12 @@ HighPowerDriver laser(LASER_PIN);
 HighPowerDriver smoke(SMOKE_PIN);
 TB6612Motor mayanMotor(MOTOR_PWM_PIN, MOTOR_IN1_PIN, MOTOR_IN2_PIN, MOTOR_ENC_PIN);
 
-// AS5600 encoders
-AS5600 dialEncoder(&Wire, 0x36);            // Dial on hardware I2C0 (GPIO 0/1)
-SoftAS5600 crankEncoder(CRANK_SDA_PIN, CRANK_SCL_PIN);  // Crank on software I2C (GPIO 2/12)
+// Crank encoder (hardware I2C)
+AS5600 crankEncoder(&Wire, 0x36);
 
-// FRAM + RotationTrackers on I2C0 bus
-#define FRAM_DIAL_ADDR   0x0000
-#define FRAM_CRANK_ADDR  0x0010
+// FRAM + crank tracker on I2C0 bus
+#define FRAM_CRANK_ADDR  0x0000
 FRAM memory(&Wire, 0x50);
-RotationTracker dialTracker(&dialEncoder, &memory, FRAM_DIAL_ADDR);
 RotationTracker crankTracker(&crankEncoder, &memory, FRAM_CRANK_ADDR);
 
 // Puzzle logic
@@ -86,13 +99,30 @@ const char* outputNames[] = {
     "laser", "smoke"
 };
 
+// Button debounce
+bool lastButtonState = HIGH;
+bool buttonPressed = false;
+unsigned long lastButtonTime = 0;
+
+// Read potentiometer as discrete step (0 to steps-1)
+int readPotStep(uint8_t pin, int steps) {
+    int raw = analogRead(pin);
+    int step = map(raw, 0, ADC_MAX, 0, steps);
+    if (step >= steps) step = steps - 1;  // Clamp
+    return step;
+}
+
 void setup() {
     Serial.begin(115200);
     delay(2000);
-    Serial.println("Step 1: I2C init");
+    Serial.println("Orrery Controller v3");
 
-    Wire.setSDA(DIAL_SDA_PIN);
-    Wire.setSCL(DIAL_SCL_PIN);
+    // Set ADC to 12-bit
+    analogReadResolution(12);
+
+    Serial.println("Step 1: I2C init");
+    Wire.setSDA(CRANK_SDA_PIN);
+    Wire.setSCL(CRANK_SCL_PIN);
     Wire.begin();
     Serial.println("  Wire OK");
 
@@ -117,29 +147,30 @@ void setup() {
     pinMode(BUTTON_PIN, INPUT_PULLUP);
     Serial.println("  Button OK");
 
-    Serial.println("Step 5: Bluetooth Serial1");
-    Serial1.setTX(BT_TX_PIN);
-    Serial1.setRX(BT_RX_PIN);
-    Serial1.begin(9600);
-    Serial.println("  BT OK");
-
-    Serial.println("Step 6: AS5600 encoders");
-    dialEncoder.begin();
+    Serial.println("Step 6: Crank encoder (AS5600)");
     crankEncoder.begin();
-    Serial.println("  AS5600 x2 OK");
+    Serial.println("  Crank(HW) OK");
 
-    Serial.println("Step 7: FRAM + RotationTrackers");
-    dialTracker.begin();
+    Serial.println("Step 7: Potentiometers");
+    pinMode(POT_DIAL_PIN, INPUT);
+    pinMode(POT_AUX_PIN, INPUT);
+    Serial.print("  Inner (18): ");
+    Serial.print(readPotStep(POT_DIAL_PIN, INNER_STEPS));
+    Serial.print("  Outer (20): ");
+    Serial.println(readPotStep(POT_AUX_PIN, OUTER_STEPS));
+
+    Serial.println("Step 8: FRAM + Crank Tracker");
     crankTracker.begin();
-    Serial.println("  Trackers OK");
+    crankTracker.setRotations(0);
+    Serial.println("  Tracker reset to 0");
 
-    Serial.println("Step 8: CommandParser");
-    cmdParser.setTrackers(&dialTracker, &crankTracker);
+    Serial.println("Step 9: CommandParser");
+    cmdParser.setTrackers(nullptr, &crankTracker);
     cmdParser.setOutputs(allOutputs, outputNames, 9);
     cmdParser.setMotor(&mayanMotor);
     Serial.println("  CommandParser OK");
 
-    Serial.println("Step 9: PuzzleState");
+    Serial.println("Step 10: PuzzleState");
     puzzle.setOutputs(
         &solArtNouveau, &solBerkeley, &solPendant, &solGondor,
         &solMusicBoxA, &solMusicBoxB, &solSunGear,
@@ -152,82 +183,65 @@ void setup() {
     Serial.println("Type 'help' for commands");
 }
 
-// Button debounce
-bool lastButtonState = HIGH;
-bool buttonPressed = false;
-unsigned long lastDebounceTime = 0;
-const unsigned long debounceDelay = 50;
-
-// Motor-crank sync
-const float CRANK_TO_MOTOR_RATIO = 20.0;
-const float MOTOR_PPR = 210.0;
-
-// Debug output
-unsigned long lastDebugPrint = 0;
-const unsigned long debugInterval = 1000;
-
 void loop() {
-    dialTracker.update();
+    // Update trackers
     crankTracker.update();
     mayanMotor.update();
 
+    // Read potentiometers as discrete steps
+    int innerStep = readPotStep(POT_DIAL_PIN, INNER_STEPS);   // 0-17
+    int outerStep = readPotStep(POT_AUX_PIN, OUTER_STEPS);    // 0-19
+
     // Button debounce
-    bool reading = digitalRead(BUTTON_PIN);
-    if (reading != lastButtonState) {
-        lastDebounceTime = millis();
+    bool currentButton = digitalRead(BUTTON_PIN);
+    if (currentButton == LOW && lastButtonState == HIGH && millis() - lastButtonTime > 50) {
+        buttonPressed = true;
+        lastButtonTime = millis();
     }
-    if ((millis() - lastDebounceTime) > debounceDelay) {
-        buttonPressed = (reading == LOW && lastButtonState == HIGH);
-    }
-    lastButtonState = reading;
+    lastButtonState = currentButton;
 
-    // Pass button press to puzzle, then clear
-    long dialAngle = dialTracker.getTotalAngle();
-    long crankAngle = crankTracker.getTotalAngle();
-    puzzle.update(dialAngle, crankAngle, buttonPressed);
-    if (buttonPressed) buttonPressed = false;
+    // Puzzle state machine
+    puzzle.update(crankTracker.getTotalAngle(), buttonPressed);
+    buttonPressed = false;
 
-    // Motor-crank sync
-    float crankRotations = (float)crankAngle / 360.0;
-    float targetMotorRotations = crankRotations * CRANK_TO_MOTOR_RATIO;
-    long targetEncoderCount = (long)(targetMotorRotations * MOTOR_PPR);
-    long currentEncoderCount = mayanMotor.getEncoderCount();
-    long positionError = targetEncoderCount - currentEncoderCount;
+    // Motor-crank sync: closed-loop position control via encoder
+    if (puzzle.getPhase() == PuzzlePhase::SEARCHING ||
+        puzzle.getPhase() == PuzzlePhase::DRAWERS_OPEN) {
+        float crankRotations = crankTracker.getTotalAngle() / 360.0f;
+        long targetPulses = (long)(crankRotations * CRANK_MOTOR_RATIO * MOTOR_PPR);
+        long actualPulses = mayanMotor.getEncoderCount();
+        long error = targetPulses - actualPulses;
 
-    if (abs(positionError) > 10) {
-        int speed = constrain(abs(positionError) / 2, 30, 255);
-        if (positionError > 0) {
-            mayanMotor.forward(speed);
+        if (error > SYNC_DEADBAND) {
+            int spd = (error > SYNC_SLOW_THRESHOLD) ? SYNC_SPEED_FAST : SYNC_SPEED_SLOW;
+            mayanMotor.forward(spd);
+        } else if (error < -SYNC_DEADBAND) {
+            int spd = (-error > SYNC_SLOW_THRESHOLD) ? SYNC_SPEED_FAST : SYNC_SPEED_SLOW;
+            mayanMotor.reverse(spd);
         } else {
-            mayanMotor.reverse(speed);
+            mayanMotor.brake();
         }
-    } else {
-        mayanMotor.brake();
     }
 
+    // Command parser (BT + USB)
     cmdParser.update();
 
-    // Periodic debug output
-    if (millis() - lastDebugPrint > debugInterval) {
-        Serial.print(F("D:"));
-        Serial.print(dialAngle);
-        Serial.print(F(" C:"));
-        Serial.print(crankAngle);
-        Serial.print(F(" M:"));
-        Serial.print(currentEncoderCount);
-        Serial.print(F("/"));
-        Serial.print(targetEncoderCount);
-        Serial.print(F(" P:"));
-        switch (puzzle.getPhase()) {
-            case PuzzlePhase::SEARCHING: Serial.print(F("SEARCH")); break;
-            case PuzzlePhase::DRAWERS_OPEN: Serial.print(F("DRAWERS")); break;
-            case PuzzlePhase::PIN_INSERTED: Serial.print(F("PIN")); break;
-            case PuzzlePhase::FINALE_ACTIVE: Serial.print(F("FINALE")); break;
-            case PuzzlePhase::COMPLETE: Serial.print(F("DONE")); break;
-        }
-        Serial.println();
-        lastDebugPrint = millis();
-    }
+    // Debug output every 500ms
+    static unsigned long lastPrint = 0;
+    if (millis() - lastPrint >= 500) {
+        lastPrint = millis();
 
-    delay(10);
+        long crankAng = crankTracker.getTotalAngle();
+        long totalDays = dateEncoder.anglesToDays(crankAng);
+
+        float crankRot = crankAng / 360.0f;
+        long targetPulses = (long)(crankRot * CRANK_MOTOR_RATIO * MOTOR_PPR);
+        long actualPulses = mayanMotor.getEncoderCount();
+
+        char buf[140];
+        snprintf(buf, sizeof(buf), "Day %ld | Inner:%d/17 Outer:%d/19 | Motor:%ld/%ld",
+                 totalDays, innerStep, outerStep,
+                 actualPulses, targetPulses);
+        Serial.println(buf);
+    }
 }

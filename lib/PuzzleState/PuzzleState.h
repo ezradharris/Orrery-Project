@@ -6,11 +6,9 @@
 #include "HighPowerDriver.h"
 #include "TB6612Motor.h"
 
-// Puzzle trigger dates
-const OrreryDate DATE_ART_NOUVEAU = {6, 22, 2005};
-const OrreryDate DATE_BERKELEY    = {4, 27, 2024};
-const OrreryDate DATE_PENDANT     = {6, 11, 2007};
-const OrreryDate DATE_GONDOR      = {12, 25, 2008};
+// Puzzle trigger dates as days from Jan 1, 2000
+// 06/22/2005, 04/27/2024, 06/11/2007, 12/25/2008
+// These get computed at startup via DateEncoder::gregorianToDays()
 
 enum class DrawerState : uint8_t {
     LOCKED,
@@ -28,6 +26,9 @@ enum class PuzzlePhase : uint8_t {
 class PuzzleState {
   private:
     DateEncoder* _dateEncoder;
+
+    // Target days from epoch for each drawer
+    long _targetDays[4];
 
     // Output drivers
     HighPowerDriver* _solArtNouveau;
@@ -47,7 +48,7 @@ class PuzzleState {
     unsigned long _finaleStartTime;
 
     // Internal methods
-    void checkDateTriggers(long dialAngle, long crankAngle);
+    void checkDateTriggers(long crankAngle);
     void triggerDrawer(int index);
     void startFinale();
     void updateFinale();
@@ -70,7 +71,7 @@ class PuzzleState {
     );
 
     void begin();
-    void update(long dialAngle, long crankAngle, bool buttonPressed);
+    void update(long crankAngle, bool buttonPressed);
 
     // Manual control for debug
     void forceUnlockDrawer(int index);

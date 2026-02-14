@@ -1,56 +1,76 @@
 #include "DateEncoder.h"
 
-DateEncoder::DateEncoder() {
-    // PLACEHOLDER VALUES - adjust based on physical orrery mechanics
-    _degreesPerYear = 360.0;  // One full rotation per year
-    _yearOffset = 2000;        // Year at angle 0
+DateEncoder::DateEncoder() {}
+
+// Crank angle → total days from epoch
+// 1 full crank rotation (360°) = 45.625 days
+long DateEncoder::anglesToDays(long crankAngle) {
+    return (long)((crankAngle / 360.0f) * DAYS_PER_CRANK);
 }
 
-OrreryDate DateEncoder::angleToDate(long dialAngle, long crankAngle) {
-    OrreryDate date;
-
-    // PLACEHOLDER IMPLEMENTATION
-    // This needs to be calibrated to actual orrery mechanics
-    // For now: dialAngle encodes year, crankAngle encodes month/day
-
-    // Year from dial (placeholder: 1 degree = 0.1 year)
-    float years = _yearOffset + (dialAngle / 10.0);
-    date.year = (uint16_t)years;
-
-    // Month/day from crank (placeholder: divide 360 degrees into 12 months)
-    float monthFraction = (crankAngle % 360) / 360.0 * 12.0;
-    date.month = ((uint8_t)monthFraction % 12) + 1;
-
-    // Day within month (placeholder)
-    float dayFraction = (monthFraction - (int)monthFraction) * 30.0;
-    date.day = (uint8_t)dayFraction + 1;
-
-    return date;
+// Dial angle → day within 20-day month (0-19)
+// 1 full dial rotation (360°) = 20 days
+int DateEncoder::getDayInMonth(long dialAngle) {
+    int raw = (int)((dialAngle % 360) / 360.0f * DAYS_PER_MONTH);
+    if (raw < 0) raw += DAYS_PER_MONTH;
+    return raw;
 }
 
-void DateEncoder::dateToAngle(const OrreryDate& date, long& dialAngle, long& crankAngle) {
-    // PLACEHOLDER - reverse of angleToDate
-
-    // Dial angle from year
-    dialAngle = (long)((date.year - _yearOffset) * 10.0);
-
-    // Crank angle from month/day
-    float monthFraction = (date.month - 1) + (date.day - 1) / 30.0;
-    crankAngle = (long)(monthFraction / 12.0 * 360.0);
+// Mayan month (0-18) from total days
+int DateEncoder::getMayanMonth(long totalDays) {
+    long dayInYear = totalDays % DAYS_PER_YEAR;
+    if (dayInYear < 0) dayInYear += DAYS_PER_YEAR;
+    return dayInYear / DAYS_PER_MONTH;
 }
 
-bool DateEncoder::matchesDate(long dialAngle, long crankAngle, const OrreryDate& target, float tolerance) {
-    long targetDial, targetCrank;
-    dateToAngle(target, targetDial, targetCrank);
-
-    bool dialMatch = abs(dialAngle - targetDial) <= tolerance;
-    bool crankMatch = abs(crankAngle - targetCrank) <= tolerance;
-
-    return dialMatch && crankMatch;
+// Mayan year from total days
+int DateEncoder::getMayanYear(long totalDays) {
+    return (int)(totalDays / DAYS_PER_YEAR);
 }
 
-String DateEncoder::formatDate(const OrreryDate& date) {
-    char buf[12];
-    snprintf(buf, sizeof(buf), "%02d/%02d/%04d", date.month, date.day, date.year);
+// Convert Gregorian date to days from Jan 1, 2000
+long DateEncoder::gregorianToDays(uint8_t month, uint8_t day, uint16_t year) {
+    long totalDays = 0;
+
+    // Add full years
+    for (uint16_t y = EPOCH_YEAR; y < year; y++) {
+        bool leap = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+        totalDays += leap ? 366 : 365;
+    }
+
+    // Add full months in target year
+    const uint8_t daysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leapYear = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+
+    for (uint8_t m = 1; m < month; m++) {
+        totalDays += daysInMonth[m - 1];
+        if (m == 2 && leapYear) totalDays++;
+    }
+
+    totalDays += day - 1;  // day 1 = 0 offset
+    return totalDays;
+}
+
+// Legacy wrapper
+long DateEncoder::dateToDays(const OrreryDate& date) {
+    return gregorianToDays(date.month, date.day, date.year);
+}
+
+// Check if crank angle matches a target day count
+bool DateEncoder::matchesDays(long crankAngle, long targetDays, long toleranceDays) {
+    long currentDays = anglesToDays(crankAngle);
+    return abs(currentDays - targetDays) <= toleranceDays;
+}
+
+// Debug format: "Day 2000 (M10 D5 Y5)"
+String DateEncoder::formatDays(long totalDays) {
+    int year = (int)(totalDays / DAYS_PER_YEAR);
+    long dayInYear = totalDays % DAYS_PER_YEAR;
+    if (dayInYear < 0) dayInYear += DAYS_PER_YEAR;
+    int month = dayInYear / DAYS_PER_MONTH;
+    int day = dayInYear % DAYS_PER_MONTH;
+
+    char buf[32];
+    snprintf(buf, sizeof(buf), "Day %ld (M%d D%d Y%d)", totalDays, month, day, year);
     return String(buf);
 }

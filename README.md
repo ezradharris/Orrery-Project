@@ -95,6 +95,33 @@ pio device monitor  # Serial monitor
 
 ## TODO
 
-- [ ] Calibrate `DateEncoder` to physical orrery mechanics
+- [x] Calibrate `DateEncoder` to physical orrery mechanics
 - [ ] Tune finale sequence timing
 - [ ] Add FRAM persistence for puzzle state (survives power loss)
+
+## Calendar System
+
+Mayan-style calendar with all dates stored as **total days from epoch** (Day 0 = Jan 1, 2000).
+
+| Constant | Value | Meaning |
+|----------|-------|---------|
+| Days per crank rotation | 45.625 | 1 full crank turn = 45.625 days |
+| Days per month | 20 | Each month (uinal) = 20 days |
+| Months per year | 19 | 19 months per year |
+| Days per year | 380 | 19 × 20 |
+| Cranks per year | 8.33 | 380 / 45.625 |
+| Dial rotations per crank | 2.28 | 45.625 / 20 |
+
+**Inputs:**
+- **Crank** (AS5600 on HW I2C0) → coarse date (each rotation = 45.625 days)
+- **Dial** (AS5600 on SW I2C) → day within 20-day month (motor-driven indicator)
+
+**Target dates (Gregorian → days from epoch):**
+- 06/22/2005 → Day 2000 → Art Nouveau drawer
+- 04/27/2024 → Day 8884 → Berkeley drawer
+- 06/11/2007 → Day 2719 → Pendant drawer
+- 12/25/2008 → Day 3282 → Gondor drawer
+
+
+Inner ring is 18
+outer ring is 20
